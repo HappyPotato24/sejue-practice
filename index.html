@@ -40,8 +40,16 @@
   .layout { display: grid; grid-template-columns: 268px minmax(0, 1fr); gap: 16px; align-items: start; }
   .card { min-width: 0; background: #fffefa; border: 1px solid var(--line); border-radius: 19px; }
   aside { padding: 19px; }
+  .quiz-format {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 7px 10px;
+    margin-bottom: 14px;
+  }
+  .quiz-format p { grid-column: 1 / -1; }
   .modes { margin-top: 12px; display: grid; gap: 7px; }
-  button, input { font: inherit; }
+  button, input, select { font: inherit; }
   button {
     color: inherit;
     border: 1px solid var(--line);
@@ -54,7 +62,7 @@
   }
   button:hover:not(:disabled) { border-color: #8a9d90; background: #f4f7f1; }
   button:disabled { cursor: default; opacity: .5; }
-  button:focus-visible, input:focus-visible, a:focus-visible {
+  button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
     outline: 3px solid #8fb2a0;
     outline-offset: 2px;
   }
@@ -74,7 +82,7 @@
   .draw, .totals { border-top: 1px solid var(--line); margin-top: 15px; padding-top: 14px; }
   .draw label { display: block; margin-bottom: 7px; font-size: .88rem; }
   .draw-line { display: flex; gap: 8px; }
-  input {
+  input, select {
     background: #fff;
     color: inherit;
     border: 1px solid #cfd3c9;
@@ -114,6 +122,7 @@
   #mark-question[data-marked="true"] { color: #204e3a; background: var(--soft-green); border-color: #9eb7a4; }
   figure { display: grid; place-items: center; margin: 10px auto 14px; min-height: 190px; }
   figure img { display: block; width: auto; max-width: 100%; max-height: 390px; object-fit: contain; }
+  img.rotated { transform: rotate(180deg); }
   .answer-line { display: flex; flex-wrap: wrap; gap: 8px; }
   #answer { flex: 1 1 175px; }
   .primary { background: var(--green); border-color: var(--green); color: white; }
@@ -233,13 +242,21 @@
     <span class="mark" aria-hidden="true">色</span>
     <div>
       <h1>色觉刷题</h1>
-      <p class="subtitle">俞自萍《色盲检查图》第六版 · <span id="bank-count"></span> 道原题</p>
+      <p class="subtitle">俞自萍《色盲检查图》第六版 · <span id="bank-count"></span> 道练习题</p>
     </div>
   </header>
   <p id="save-status" role="status" hidden>浏览器暂时无法保存记录。本次练习仍可继续，请保持此页打开。</p>
   <div class="layout">
-    <aside class="card" aria-labelledby="mode-heading">
-      <h2 id="mode-heading">练习模式</h2>
+    <aside class="card" aria-label="练习设置">
+      <div class="quiz-format">
+        <label for="quiz-format">测试模式</label>
+        <select id="quiz-format">
+          <option value="kiosk">自助机模式</option>
+          <option value="hospital">医院模式</option>
+        </select>
+        <p class="muted" id="hospital-hint" hidden>数字题包含正向和反向。请按当前图中看到的数字作答。</p>
+      </div>
+      <h2>刷题方式</h2>
       <div class="modes">
         <button class="mode" data-mode="ordered" aria-pressed="false">顺序刷 <small>全套</small></button>
         <button class="mode" data-mode="shuffled" aria-pressed="false">乱序刷 <small>全套</small></button>
@@ -342,28 +359,54 @@ const names = { ordered: "顺序刷", shuffled: "乱序刷", sample: "随机抽�
 const key = "sejue-practice-v1";
 const get = id => document.getElementById(id);
 const modes = [...document.querySelectorAll("[data-mode]")];
-const all = bank.map((_, index) => index + 1);
+const formatSelect = get("quiz-format");
+const rotatedDigits = { 6: "9", 9: "6" };
+
+function rotateAnswer(answer) {
+  return [...answer].reverse().map(character => rotatedDigits[character] ?? character).join("");
+}
+
+const questions = new Map(bank.map((plate, index) => [index + 1, { ...plate, number: index + 1 }]));
+const kioskIds = [...questions.keys()];
+for (const id of kioskIds) {
+  const plate = questions.get(id);
+  if (plate.numeric || plate.prompt === "图中的两组数字分别是什么？") {
+    questions.set(id + "-rotated", {
+      ...plate,
+      answers: plate.answers.map(rotateAnswer),
+      display: rotateAnswer(plate.display || plate.answers[0]),
+      rotated: true
+    });
+  }
+}
+const hospitalIds = [...questions.keys()];
 const markedDialog = get("marked-dialog");
 const markedGrid = get("marked-grid");
 const markedForm = get("marked-form");
 const markedMethods = markedForm.elements.namedItem("marked-method");
 const markedDrawCount = get("marked-draw-count");
-const markedCards = all.map(id => {
+let all = kioskIds;
+let markedCards = [];
+
+function createMarkedCard(id) {
+  const plate = questions.get(id);
+  const label = "第 " + plate.number + " 题" + (plate.rotated ? "（反向）" : "");
   const card = document.createElement("div");
   card.className = "pick";
   const choice = document.createElement("label");
   choice.className = "pick-choice";
   const box = document.createElement("input");
   box.type = "checkbox";
-  box.setAttribute("aria-label", "第 " + id + " 题加入本轮");
-  choice.append(box, String(id));
+  box.setAttribute("aria-label", label + "加入本轮");
+  choice.append(box, plate.number + (plate.rotated ? " 反向" : ""));
 
   const preview = document.createElement("button");
   preview.className = "pick-preview";
   preview.type = "button";
-  preview.setAttribute("aria-label", "标记第 " + id + " 题");
+  preview.setAttribute("aria-label", "标记" + label);
   const thumbnail = document.createElement("img");
-  thumbnail.src = previews[id - 1];
+  thumbnail.src = previews[plate.number - 1];
+  thumbnail.classList.toggle("rotated", Boolean(plate.rotated));
   thumbnail.alt = "";
   thumbnail.loading = "lazy";
   thumbnail.decoding = "async";
@@ -379,7 +422,8 @@ const markedCards = all.map(id => {
     updateSelection();
   });
   return entry;
-});
+}
+
 let openingDraw = false;
 let state = { attempts: {}, round: null, marked: [] };
 
@@ -393,7 +437,7 @@ try {
 const upgraded = !Array.isArray(state.marked);
 if (upgraded) {
   const previous = new Set(Array.isArray(state.selected) ? state.selected : []);
-  state.marked = all.filter(id => previous.has(id));
+  state.marked = kioskIds.filter(id => previous.has(id));
   state.markedOptions = state.custom;
   if (state.round?.mode === "custom") {
     state.round.mode = "marked";
@@ -412,6 +456,20 @@ function save() {
   }
 }
 
+function renderFormat() {
+  const hospital = state.format === "hospital";
+  all = hospital ? hospitalIds : kioskIds;
+  formatSelect.value = hospital ? "hospital" : "kiosk";
+  get("hospital-hint").hidden = !hospital;
+  get("bank-count").textContent = all.length;
+  get("max-count").textContent = all.length;
+  const count = get("count");
+  count.max = all.length;
+  count.value = Math.min(count.valueAsNumber || 10, all.length);
+  markedGrid.replaceChildren();
+  markedCards = all.map(createMarkedCard);
+}
+
 function wrongIds() {
   return all.filter(id => state.attempts[id] === false);
 }
@@ -426,7 +484,8 @@ function shuffle(ids) {
 }
 
 function remainingMarkedPool() {
-  return (state.round.pool ?? state.marked).filter(id => state.marked.includes(id));
+  const pool = state.round.pool ?? state.marked;
+  return all.filter(id => pool.includes(id) && state.marked.includes(id));
 }
 
 function start(mode, count = Number(get("count").value), focus = false, pool) {
@@ -459,7 +518,8 @@ function renderMark() {
   const button = get("mark-question");
   button.textContent = active ? "取消标记" : "标记本题";
   button.dataset.marked = String(active);
-  get("marked-count").textContent = `${state.marked.length} 题`;
+  const marked = all.filter(id => state.marked.includes(id)).length;
+  get("marked-count").textContent = `${marked} 题`;
   if (mode === "marked" && index >= ids.length) {
     get("restart").textContent = remainingMarkedPool().length ? "再刷一轮" : "打开标记题库";
   }
@@ -480,12 +540,13 @@ function render(focus = false) {
   const ended = index >= length;
   const result = results[index];
   const id = ids[index];
-  const plate = bank[id - 1];
+  const plate = questions.get(id);
 
   get("wrong-count").textContent = `${wrong} 题`;
   renderMark();
   get("mistakes").textContent = wrong;
-  get("seen").textContent = `${Object.keys(state.attempts).length} / ${all.length}`;
+  const seen = all.filter(id => state.attempts[id] !== undefined).length;
+  get("seen").textContent = `${seen} / ${all.length}`;
   for (const button of modes) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   get("draw").hidden = !openingDraw;
   modes.find(button => button.dataset.mode === "sample").setAttribute("aria-expanded", String(openingDraw));
@@ -493,7 +554,9 @@ function render(focus = false) {
     ? `${names.marked} · ${names[state.markedOptions?.method ?? "ordered"]}`
     : names[mode];
   const position = length ? `${Math.min(index + 1, length)} / ${length}` : "0 题";
-  get("position").textContent = mode === "marked" && !ended ? `原题 ${id} · ${position}` : position;
+  get("position").textContent = mode === "marked" && plate
+    ? `原题 ${plate.number}${plate.rotated ? "（反向）" : ""} · ${position}`
+    : position;
   get("progress").max = length || 1;
   get("progress").value = results.length;
   get("question").hidden = ended;
@@ -511,7 +574,9 @@ function render(focus = false) {
     }
   } else {
     get("prompt").textContent = plate.prompt || "你看到了什么？";
-    if (get("plate").getAttribute("src") !== plate.src) get("plate").src = plate.src;
+    const image = get("plate");
+    if (image.getAttribute("src") !== plate.src) image.src = plate.src;
+    image.classList.toggle("rotated", Boolean(plate.rotated));
     get("answer").value = "";
     get("answer").inputMode = plate.numeric ? "numeric" : "text";
     get("answer").placeholder = plate.hint || (plate.numeric ? "输入图中的数字" : "输入图中的内容");
@@ -535,13 +600,18 @@ function normalize(value) {
     .replace(/[\s,，、。.;；:：/／\\+＋&和与跟-]/g, "");
 }
 
+function answerMatches(given, plate) {
+  if (given === null) return false;
+  const normalized = normalize(given);
+  return plate.answers.some(answer => normalize(answer) === normalized);
+}
+
 function submit(given) {
   const { ids, index, results } = state.round;
   const id = ids[index];
   if (!id || results[index]) return;
-  const plate = bank[id - 1];
-  const normalized = given === null ? null : normalize(given);
-  const correct = normalized !== null && plate.answers.some(answer => normalize(answer) === normalized);
+  const plate = questions.get(id);
+  const correct = answerMatches(given, plate);
   results[index] = { given, correct };
   state.attempts[id] = correct;
   save();
@@ -550,7 +620,7 @@ function submit(given) {
 
 function updateSelection() {
   const count = markedCards.filter(({ box }) => box.checked).length;
-  const available = state.marked.length;
+  const available = markedCards.filter(({ box }) => !box.disabled).length;
   get("selection-count").textContent = available ? `本轮已选 ${count} / ${available}` : "已标记 0 题";
   const drawing = markedMethods.value === "sample";
   get("marked-start").disabled = count === 0;
@@ -596,6 +666,12 @@ for (const button of modes) {
     start(mode, undefined, true);
   });
 }
+
+formatSelect.addEventListener("change", () => {
+  state.format = formatSelect.value;
+  renderFormat();
+  start("ordered");
+});
 
 markedGrid.addEventListener("change", updateSelection);
 get("marked-methods").addEventListener("change", updateSelection);
@@ -650,12 +726,22 @@ get("restart").addEventListener("click", () => {
   start(mode === "wrong" && !wrongIds().length ? "ordered" : mode, count, true);
 });
 
-get("bank-count").textContent = all.length;
-get("max-count").textContent = all.length;
-get("count").max = all.length;
-get("count").value = state.round?.count || Math.min(10, all.length);
+get("count").value = state.round?.count || 10;
+renderFormat();
 if (state.round) {
-  if (upgraded) save();
+  // Regrade saved responses when the rotated answer rules change.
+  let changed = upgraded;
+  for (const [index, result] of state.round.results.entries()) {
+    const id = state.round.ids[index];
+    const plate = questions.get(id);
+    if (!plate?.rotated || !result) continue;
+    const correct = answerMatches(result.given, plate);
+    if (correct === result.correct) continue;
+    result.correct = correct;
+    state.attempts[id] = correct;
+    changed = true;
+  }
+  if (changed) save();
   render();
 } else start("ordered");
 </script>
